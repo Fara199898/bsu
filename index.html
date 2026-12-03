@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Мелиоратор БСУ</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Oswald:wght@500;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:#eef0ee;--panel:#fff;--fg:#1c2321;--mute:#5d6763;--line:#cfd5d1;--accent:#c9540c;--on:#fff;--bad:#b3261e;--head:"Oswald",sans-serif;--body:"Inter",system-ui,sans-serif}
+@media (prefers-color-scheme:dark){:root{--bg:#151a19;--panel:#1e2523;--fg:#e7ebe9;--mute:#9da8a3;--line:#38423f;--accent:#f08a3c;--on:#1c1206;--bad:#ff8a80}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 var(--body)}
+main,#login,#setup{max-width:1080px;margin:auto;padding:20px 16px 40px}
+main{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+h1,h2{font-family:var(--head);font-weight:600;margin:0;letter-spacing:.01em}h1{font-size:28px}h2{font-size:19px;margin-bottom:10px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:end}
+.top{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:start}
+button,input,select{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:8px 11px;min-width:0}
+button{cursor:pointer}button[aria-pressed="true"]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+button.go{background:var(--accent);color:var(--on);border-color:var(--accent);font-weight:600}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+nav{border-bottom:3px solid var(--fg);display:flex;flex-wrap:wrap;gap:2px}
+nav button{border:0;background:none;border-radius:4px 4px 0 0;font-family:var(--head);font-size:16px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:16px;min-width:0}
+form,.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;align-items:end}
+label{display:grid;gap:3px;font-size:13px;color:var(--mute)}label>*{color:var(--fg);width:100%}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:14px}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);white-space:nowrap}th{font-size:12px;color:var(--mute);font-weight:600}
+td.n,th.n{text-align:right}.bad{color:var(--bad);font-weight:600}.mute{color:var(--mute);font-size:13px}
+.sum{display:flex;flex-wrap:wrap;gap:24px}.sum b{display:block;font:600 30px var(--head);font-variant-numeric:tabular-nums}
+#note,#msg{border:1px solid var(--accent);border-radius:4px;padding:8px 12px}
+#login{max-width:380px;padding-top:12vh}#login form{grid-template-columns:1fr}
+.who{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--mute)}
+</style>
+</head>
+<body>
+<div id="setup" hidden><h1>Мелиоратор БСУ</h1><p>Сайт не настроен. Откройте файл index.html и впишите адрес и ключ Supabase в блок CFG в начале скрипта. Порядок действий описан в README.</p></div>
+<div id="login" hidden>
+  <h1>Мелиоратор БСУ</h1>
+  <p class="mute">Войдите под своим логином и паролем.</p>
+  <section><form id="loginForm">
+    <label>Логин<input id="lg" autocomplete="username" autocapitalize="none" required></label>
+    <label>Пароль<input id="pw" type="password" autocomplete="current-password" required></label>
+    <button class="go" type="submit" id="loginBtn">Войти</button>
+    <p id="loginErr" class="bad" role="alert" hidden></p>
+  </form></section>
+</div>
+<main id="app" hidden>
+<header class="top"><div><h1>Мелиоратор БСУ</h1><div class="mute">3 бетонных завода: приход материалов, отгрузка бетона, остатки</div></div>
+<div class="who"><span id="whoami"></span><button id="logout" type="button">Выйти</button></div></header>
+<div id="note" hidden></div>
+<div class="row" id="plants"></div>
+<nav id="tabs"></nav>
+<div class="row" id="period"><label>С<input type="date" id="from"></label><label>По<input type="date" id="to"></label></div>
+<div id="msg" role="status" hidden></div>
+<div id="view" style="display:grid;gap:14px;grid-template-columns:minmax(0,1fr)"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+// ===== НАСТРОЙКА: впишите данные из Supabase (Project Settings -> API) =====
+const CFG={
+  url:"PASTE_SUPABASE_URL",          // например https://abcdxyz.supabase.co
+  key:"PASTE_SUPABASE_ANON_KEY",     // ключ anon / publishable (не service_role!)
+  domain:"mbsu.kz"                   // служебный домен для логинов: oper1 -> oper1@mbsu.kz
+};
+// ===========================================================================
+
+const MATS={cem:"Цемент",sand:"Песок",s510:"Щебень 5–10",s520:"Щебень 5–20",s2040:"Щебень 20–40",pgs:"ПГС",ots:"Отсев",add:"Добавка",water:"Вода"};
+const RECIPE=Object.fromEntries(Object.entries(MATS).filter(([k])=>!["s2040","pgs","ots"].includes(k)));
+const STOCKED=Object.fromEntries(Object.entries(MATS).filter(([k])=>k!=="water"));
+const GRADES=["М100","М150","М200","М250","М300","М350","М400","М450","М500"];
+const ROLES={admin:"Администратор",operator:"Оператор",lab:"Лаборатория",boss:"Руководитель",none:"Нет доступа"};
+const $=id=>document.getElementById(id);
+function h(tag,props,...kids){const e=document.createElement(tag);for(const k in props||{}){if(k.startsWith("on"))e[k]=props[k];else if(k in e&&k!=="list")e[k]=props[k];else e.setAttribute(k,props[k])}e.append(...kids.flat().filter(x=>x!=null&&x!==false));return e}
+const pad=n=>String(n).padStart(2,"0");
+const now=new Date(),today=`${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())}`;
+const num=n=>(Math.round(n*1000)/1000).toLocaleString("ru-RU",{maximumFractionDigits:3});
+const toNum=s=>Number(String(s).replace(",","."));
+const dmy=d=>String(d).split("-").reverse().join(".");
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+
+let sb=null,me=null,tab="ship",plant="all",ships=[],incs=[],recipes={},names={p1:"БСУ-1",p2:"БСУ-2",p3:"БСУ-3"},org="",confirmId=null,built="",last={},channel=null,poll=null,loadTimer=null;
+const role=()=>me&&me.role;
+const canWrite=()=>["operator","admin"].includes(role());
+const canRecipe=()=>["lab","admin"].includes(role());
+const isAdmin=()=>role()==="admin";
+const toEmail=l=>{l=String(l).trim().toLowerCase();return l.includes("@")?l:l+"@"+CFG.domain};
+
+$("from").value=today.slice(0,8)+"01";$("to").value=today;
+$("from").onchange=$("to").onchange=()=>render();
+function say(t){const m=$("msg");m.textContent=t;m.hidden=!t;clearTimeout(say.t);if(t)say.t=setTimeout(()=>m.hidden=true,6000)}
+function note(t){$("note").textContent=t;$("note").hidden=!t}
+const fail=e=>{const m=String(e&&e.message||"");say(/row-level security|permission|42501/i.test(m)?"Нет прав на это действие.":/удалять записи/i.test(m)?"Удалять записи может только администратор.":/fetch|network|Failed/i.test(m)?"Нет связи с сервером. Проверьте интернет и повторите.":"Не сохранено. Повторите или обратитесь к администратору.")};
+
+// ---------- данные ----------
+const fromShip=r=>({id:r.id,date:r.day,time:r.at_time,plant:r.plant,grade:r.grade,qty:Number(r.qty),object:r.object,customer:r.customer,mixer:r.mixer,driver:r.driver,doc:r.doc,comment:r.comment,use:r.use||{},author:r.author});
+const fromInc=r=>({id:r.id,date:r.day,time:r.at_time,plant:r.plant,mat:r.mat,qty:Number(r.qty),supplier:r.supplier,truck:r.truck,doc:r.doc,comment:r.comment,photo:r.photo,author:r.author});
+const toRow=(kind,r)=>kind==="ship"
+ ?{day:r.date,at_time:r.time,plant:r.plant,grade:r.grade,qty:r.qty,object:r.object,customer:r.customer||null,mixer:r.mixer,driver:r.driver||null,doc:r.doc||null,comment:r.comment||null,use:r.use||{}}
+ :{day:r.date,at_time:r.time,plant:r.plant,mat:r.mat,qty:r.qty,supplier:r.supplier||null,truck:r.truck||null,doc:r.doc||null,comment:r.comment||null,photo:r.photo||null};
+const tableOf=kind=>kind==="ship"?"shipments":"intakes";
+async function fetchAll(table){
+  const out=[];for(let from=0;;from+=1000){
+    const{data,error}=await sb.from(table).select("*").eq("deleted",false).order("day",{ascending:false}).range(from,from+999);
+    if(error)throw error;out.push(...data);if(data.length<1000)break}
+  return out}
+async function loadSettings(){
+  const[s,r]=await Promise.all([sb.from("settings").select("*"),sb.from("recipes").select("*")]);
+  if(s.error)throw s.error;if(r.error)throw r.error;
+  for(const x of s.data){if(x.key==="plants")names={...names,...x.value};if(x.key==="org")org=(x.value&&x.value.name)||""}
+  recipes=Object.fromEntries(r.data.map(x=>[x.grade,x.data||{}]));
+}
+async function loadData(){
+  try{const[a,b]=await Promise.all([fetchAll("shipments"),fetchAll("intakes")]);ships=a.map(fromShip);incs=b.map(fromInc);note("");render()}
+  catch(e){note("Нет связи с сервером. Данные могут быть неактуальными.")}
+}
+const loadSoon=()=>{clearTimeout(loadTimer);loadTimer=setTimeout(loadData,500)};
+function rows(kind,allTime){
+  const src=kind==="ship"?ships:incs;
+  return src.filter(r=>(plant==="all"||r.plant===plant)&&(allTime||(r.date>=$("from").value&&r.date<=$("to").value)))
+    .sort((a,b)=>((b.date+(b.time||"")).localeCompare(a.date+(a.time||""))))}
+async function addEntry(kind,rec){
+  const{error}=await sb.from(tableOf(kind)).insert(toRow(kind,rec));if(error)throw error;await loadData()}
+async function removeEntry(kind,id){
+  const{error}=await sb.from(tableOf(kind)).update({deleted:true}).eq("id",id);if(error)throw error;await loadData()}
+
+// ---------- файлы ----------
+function saveFile(name,text,type){
+  const a=h("a",{href:URL.createObjectURL(new Blob([text],{type})),download:name});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),4000)}
+function csv(name,head,body){
+  const cell=v=>{let s=String(v??"");if(/^[=+@\t\r]|^-(?!\d)/.test(s))s="'"+s;return'"'+s.replace(/"/g,'""')+'"'};
+  saveFile(name,"﻿"+(head.length?[head,...body]:body).map(r=>r.map(cell).join(";")).join("\r\n"),"text/csv;charset=utf-8")}
+const csvBtn=(file,head,body)=>body.length?h("button",{type:"button",onclick:()=>csv(file,head.map(c=>c[0]),body)},"Скачать для Excel (CSV)"):null;
+let paper="80",copies=3;try{if(localStorage.getItem("paper")==="58")paper="58";const n=+localStorage.getItem("copies");if(n>=1&&n<=5)copies=n}catch(e){}
+function waybillHtml(r){
+  const no=r.doc||String(r.id||"").slice(-6).toUpperCase(),w=paper==="58"?48:72;
+  const info=[["Дата",dmy(r.date)+" "+(r.time||"")],["Завод",names[r.plant]],["Заказчик",r.customer],["Объект",r.object],["Марка",r.grade],["Объём",num(r.qty)+" м³"],["Миксер",r.mixer],["Водитель",r.driver]].filter(x=>x[1]);
+  return `<!doctype html><html lang="ru"><meta charset="utf-8"><title>Накладная ${esc(no)}</title><style>@page{size:${paper}mm 120mm;margin:0}body{width:${w}mm;margin:0 auto;padding:2mm 0 6mm;font:${paper==="58"?11:13}px Arial,sans-serif;color:#000;background:#fff;overflow-wrap:anywhere}h1{font-size:1.15em;text-align:center;margin:0 0 2mm}p{margin:1mm 0}hr{border:0;border-top:1px dashed #000}b{font-size:1.1em}.s{margin-top:7mm;border-bottom:1px solid #000}button{display:block;margin:0 auto 3mm;padding:6px 12px}section{break-after:page;padding-bottom:4mm}section:last-of-type{break-after:auto}.c{text-align:right;font-size:.8em;margin-top:3mm}section+section{border-top:1px dashed #000}@media print{button{display:none}section+section{border-top:0}}</style><button onclick="print()">Печать</button>${Array.from({length:copies},(_,i)=>`<section><h1>${org?esc(org)+"<br>":""}НАКЛАДНАЯ НА БЕТОН<br>№ ${esc(no)}</h1><hr>${info.map(([k,v])=>`<p>${k}: <b>${esc(v)}</b></p>`).join("")}<hr><p class="s">Отпустил:</p><p class="s">Принял:</p>${copies>1?`<p class="c">${i+1}/${copies}</p>`:""}</section>`).join("")}<script>onload=()=>setTimeout(()=>print(),200)<\/script></html>`;
+}
+function waybill(r){
+  const html=waybillHtml(r),url=URL.createObjectURL(new Blob([html],{type:"text/html;charset=utf-8"}));
+  if(!window.open(url,"_blank"))saveFile("nakladnaya-"+String(r.doc||r.id).replace(/[^0-9A-Za-z-]/g,"_")+".html",html,"text/html")}
+
+// ---------- фото ----------
+const IMG=["image/jpeg","image/png","image/webp","image/gif"];
+async function shrink(file){
+  try{const bmp=await createImageBitmap(file),k=Math.min(1,1600/Math.max(bmp.width,bmp.height)),c=document.createElement("canvas");
+    c.width=Math.round(bmp.width*k);c.height=Math.round(bmp.height*k);c.getContext("2d").drawImage(bmp,0,0,c.width,c.height);
+    const b=await new Promise(r=>c.toBlob(r,"image/jpeg",.8));if(b)return b}catch(e){}
+  if(IMG.includes(file.type))return file;throw{code:"unsupported_type"}}
+async function sendPhoto(file){
+  const b=await shrink(file),path=me.id+"/"+Date.now()+Math.random().toString(36).slice(2,6)+".jpg";
+  const{error}=await sb.storage.from("photos").upload(path,b,{contentType:b.type||"image/jpeg"});if(error)throw error;return path}
+const photoMsg=e=>e&&e.code==="unsupported_type"?"Формат фото не поддерживается. Выберите JPG или PNG.":"Не удалось загрузить фото. Повторите.";
+const signed={};
+async function photoUrl(path){
+  if(signed[path]&&signed[path].t>Date.now())return signed[path].u;
+  const{data,error}=await sb.storage.from("photos").createSignedUrl(path,3600);if(error||!data)return null;
+  signed[path]={u:data.signedUrl,t:Date.now()+3000*1000};return data.signedUrl}
+function photoCell(r){
+  if(!r.photo)return"";
+  const img=h("img",{alt:"Фото накладной",style:"height:36px;border-radius:3px;vertical-align:middle"}),a=h("a",{target:"_blank",rel:"noopener"},img);
+  photoUrl(r.photo).then(u=>{if(u){img.src=u;a.href=u}else a.textContent="нет доступа"});return a}
+function photoBtn(r){
+  const inp=h("input",{type:"file",accept:"image/*",hidden:true,onchange:async()=>{const f=inp.files[0];if(!f)return;
+    try{const p=await sendPhoto(f);const{error}=await sb.from("intakes").update({photo:p}).eq("id",r.id);if(error)throw error;say("Фото добавлено.");await loadData()}catch(e){say(e&&e.code==="unsupported_type"?photoMsg(e):(/row-level/i.test(String(e&&e.message))?"Фото можно менять только в своих записях.":photoMsg(e)))}}});
+  return h("span",null,h("button",{type:"button",onclick:()=>inp.click()},r.photo?"Заменить фото":"Добавить фото"),inp)}
+
+// ---------- интерфейс ----------
+function field(label,name,attrs={}){return h("label",null,label,h("input",{id:"f_"+name,name,autocomplete:"off",...attrs}))}
+function select(label,name,opts,val){const s=h("select",{id:"f_"+name,name},Object.entries(opts).map(([v,t])=>h("option",{value:v},t)));if(val&&opts[val])s.value=val;return h("label",null,label,s)}
+function suggest(id,values){return h("datalist",{id},[...new Set(values.filter(Boolean))].sort().map(v=>h("option",{value:v})))}
+const gradeOpts=()=>Object.fromEntries(GRADES.map(g=>[g,g]));
+
+function buildForm(kind){
+  const ship=kind==="ship",t=new Date();
+  const f=h("form",{noValidate:false},
+    field("Дата","date",{type:"date",value:today,required:true}),
+    field("Время","time",{type:"time",value:pad(t.getHours())+":"+pad(t.getMinutes())}),
+    select("Завод","plant",names,plant!=="all"?plant:last.plant),
+    ship?[select("Марка бетона","grade",gradeOpts(),last.grade||"М300"),
+      field("Объём, м³","qty",{inputMode:"decimal",required:true}),
+      field("Объект","object",{list:"dl_obj",required:true}),
+      field("Заказчик","customer",{list:"dl_cus"}),
+      field("Миксер (гос. номер)","mixer",{list:"dl_mix",required:true}),
+      field("Водитель","driver",{list:"dl_drv"})]
+    :[select("Материал","mat",STOCKED,last.mat),
+      field("Масса, т","qty",{inputMode:"decimal",required:true}),
+      field("Поставщик","supplier",{list:"dl_sup"}),
+      field("Номер машины","truck",{list:"dl_trk"})],
+    field("Накладная №","doc"),field("Примечание","comment"),
+    !ship?h("label",null,"Фото накладной",h("input",{id:"f_photo",name:"photo",type:"file",accept:"image/*",capture:"environment"})):null,
+    h("button",{className:"go",type:"submit"},ship?"Сохранить отгрузку":"Сохранить приход"));
+  f.onsubmit=async ev=>{ev.preventDefault();
+    const fd=new FormData(f),file=fd.get("photo");fd.delete("photo");const v=Object.fromEntries(fd);for(const k in v)v[k]=v[k].trim();
+    const qty=toNum(v.qty);if(!(qty>0))return say("Объём или масса должны быть числом больше 0.");
+    if(ship&&(!v.object||!v.mixer))return say("Заполните объект и миксер.");
+    const rec={...v,qty};
+    if(ship&&!rec.doc)rec.doc=rec.date.slice(2).replace(/-/g,"")+"-"+Math.random().toString(36).slice(2,6).toUpperCase();
+    if(ship){const r=recipes[v.grade]||{};rec.use={};for(const m in RECIPE)if(r[m]>0)rec.use[m]=r[m]*qty/1000}
+    const btn=f.querySelector("button");btn.disabled=true;
+    try{
+      if(!ship&&file&&file.size){try{rec.photo=await sendPhoto(file)}catch(e){return say(photoMsg(e)+" Можно убрать выбранное фото и сохранить без него.")}}
+      await addEntry(kind,rec);
+      last={plant:rec.plant,grade:v.grade,mat:v.mat};
+      for(const n of["qty","doc","comment","mixer","driver","truck","photo"])if(f.elements[n])f.elements[n].value="";
+      say(rec.date<$("from").value||rec.date>$("to").value?"Сохранено. Эта дата вне выбранного периода.":"Сохранено.");
+      if(ship){clearTimeout(say.t);$("msg").append(" ",h("button",{type:"button",onclick:()=>waybill({...rec,author:me.full_name})},"Печать накладной № "+rec.doc))}
+    }catch(e){fail(e)}finally{btn.disabled=false}};
+  return h("section",null,h("h2",null,ship?"Новая отгрузка":"Новый приход"),f);
+}
+function table(head,body,empty){
+  if(!body.length)return h("p",{className:"mute"},empty);
+  return h("div",{className:"scroll"},h("table",null,h("thead",null,h("tr",null,head.map(c=>h("th",{className:c[1]?"n":""},c[0])))),
+    h("tbody",null,body.map(r=>h("tr",null,r.map((c,i)=>h("td",{className:head[i][1]?"n":""},c)))))));
+}
+function delBtn(kind,r){
+  if(!isAdmin())return null;
+  const ask=confirmId===r.id;
+  return h("button",{className:ask?"bad":"",onclick:async()=>{if(!ask){confirmId=r.id;return render()}confirmId=null;try{await removeEntry(kind,r.id)}catch(e){fail(e)}}},ask?"Да, удалить":"Удалить");
+}
+const base=r=>[dmy(r.date),r.time||"",names[r.plant]||r.plant];
+const COLS={
+ ship:[["Дата"],["Время"],["Завод"],["Марка"],["м³",1],["Объект"],["Миксер"],["Водитель"],["Накладная"],["Примечание"],["Заказчик"],["Внёс"]],
+ inc:[["Дата"],["Время"],["Завод"],["Материал"],["т",1],["Поставщик"],["Машина"],["Накладная"],["Примечание"],["Внёс"],["Фото"]]};
+const line={ship:r=>[...base(r),r.grade,num(r.qty),r.object,r.mixer,r.driver,r.doc,r.comment,r.customer,r.author],inc:r=>[...base(r),MATS[r.mat]||r.mat,num(r.qty),r.supplier,r.truck,r.doc,r.comment,r.author,r.photo?"есть":""]};
+const total=a=>a.reduce((s,r)=>s+r.qty,0);
+
+function journal(kind){
+  const list=rows(kind),ship=kind==="ship";
+  const sum=h("div",{className:"sum"},h("div",null,h("b",null,num(total(list))),ship?"м³ отгружено":"т принято"),h("div",null,h("b",null,list.length),ship?"рейсов":"приходов"));
+  const all=rows(kind,1);
+  const sugg=ship?[suggest("dl_obj",all.map(r=>r.object)),suggest("dl_mix",all.map(r=>r.mixer)),suggest("dl_drv",all.map(r=>r.driver)),suggest("dl_cus",all.map(r=>r.customer))]:[suggest("dl_sup",all.map(r=>r.supplier)),suggest("dl_trk",all.map(r=>r.truck))];
+  return h("section",null,h("h2",null,"Журнал"),sum,
+    table([...COLS[kind],[""]],list.slice(0,300).map(r=>{const c=line[kind](r);if(!ship)c[c.length-1]=photoCell(r);
+      return[...c,h("span",null,!ship&&canWrite()?photoBtn(r):null," ",ship?h("button",{onclick:()=>waybill(r)},"Накладная"):null," ",delBtn(kind,r))]}),"За этот период записей нет."+(canWrite()?" Добавьте запись в форме выше.":"")),
+    list.length>300?h("p",{className:"mute"},"Показаны последние 300 записей. Полный список в файле CSV."):null,
+    csvBtn(ship?"otgruzka.csv":"prihod.csv",COLS[kind],list.map(line[kind])),sugg);
+}
+function stock(){
+  const inc=rows("inc",1),sh=rows("ship",1),ids=plant==="all"?Object.keys(names):[plant],out=[];
+  for(const p of ids)for(const m in STOCKED){
+    const a=total(inc.filter(r=>r.plant===p&&r.mat===m)),b=sh.filter(r=>r.plant===p).reduce((s,r)=>s+((r.use||{})[m]||0),0);
+    if(a||b)out.push([names[p],MATS[m],num(a),num(b),h("span",{className:a-b<0?"bad":""},num(a-b))])}
+  const miss=sh.filter(r=>!Object.keys(r.use||{}).length).length;
+  return[h("section",null,h("h2",null,"Остатки материалов (за всё время)"),
+    h("p",{className:"mute"},"Остаток = приход − расход по рецепту. Это расчётная величина, периодически сверяйте её со складом. Начальный остаток внесите как приход."),
+    miss?h("p",{className:"bad"},miss+" отгрузок без рецепта, расход по ним не учтён."):null,
+    table([["Завод"],["Материал"],["Приход, т",1],["Расход, т",1],["Остаток, т",1]],out,"Пока нет ни прихода, ни расхода."))];
+}
+function report(){
+  const sh=rows("ship"),all=[];
+  const group=(title,label,key,file)=>{const g={};for(const r of sh){const k=key(r);g[k]=g[k]||{n:0,q:0};g[k].n++;g[k].q+=r.qty}
+    const ents=Object.entries(g).sort((x,y)=>x[0].localeCompare(y[0])),tn=ents.reduce((s,e)=>s+e[1].n,0),tq=ents.reduce((s,e)=>s+e[1].q,0);
+    const body=ents.map(([k,v])=>[k,v.n,num(v.q)]);if(body.length)body.push(["Итого",tn,num(tq)]);
+    const head=[[label],["Рейсов",1],["м³",1]];all.push([title,head,body]);
+    return h("section",null,h("h2",null,title),table(head,body,"За этот период отгрузок нет."),csvBtn(file,head,body))};
+  const secs=[group("По маркам","Марка",r=>r.grade,"marka.csv"),group("По объектам и маркам","Объект · марка",r=>r.object+" · "+r.grade,"object.csv"),group("По миксерам и маркам","Миксер · марка",r=>r.mixer+" · "+r.grade,"mixer.csv"),group("По заводам и маркам","Завод · марка",r=>names[r.plant]+" · "+r.grade,"zavod.csv")];
+  const full=sh.length?h("section",null,h("h2",null,"Полный отчёт"),h("p",{className:"mute"},"Все четыре таблицы в одном файле: "+dmy($("from").value)+" – "+dmy($("to").value)+"."),h("button",{className:"go",type:"button",onclick:()=>{const out=[];all.forEach(([t,hd,b])=>{out.push([t],hd.map(c=>c[0]),...b,[])});csv("otchet-"+$("from").value+"_"+$("to").value+".csv",[],out)}},"Скачать всё для Excel (CSV)")):null;
+  return[full,...secs].filter(Boolean);
+}
+
+function settings(){
+  const out=[];
+  const cp=select("Количество копий накладной (за одну печать)","copies",{"1":"1 копия","2":"2 копии","3":"3 копии","4":"4 копии","5":"5 копий"},String(copies));
+  cp.querySelector("select").onchange=e=>{copies=+e.target.value;try{localStorage.setItem("copies",copies)}catch(x){}};
+  const pw=select("Ширина чековой ленты (на этом компьютере)","paper",{"80":"80 мм","58":"58 мм"},paper);
+  pw.querySelector("select").onchange=e=>{paper=e.target.value;try{localStorage.setItem("paper",paper)}catch(x){}};
+  out.push(h("section",null,h("h2",null,"Принтер"),h("div",{className:"grid"},pw,cp)));
+  const pf=h("form",null,field("Новый пароль (не короче 6 символов)","newpw",{type:"password",autocomplete:"new-password",minLength:6,required:true}),h("button",{className:"go",type:"submit"},"Сменить пароль"));
+  pf.onsubmit=async e=>{e.preventDefault();const{error}=await sb.auth.updateUser({password:pf.elements.newpw.value});if(error)return say("Пароль не изменён. Попробуйте другой пароль.");pf.reset();say("Пароль изменён.")};
+  out.push(h("section",null,h("h2",null,"Мой пароль"),pf));
+  if(isAdmin()){
+    const of=h("form",null,field("Название организации (печатается на накладной)","org",{value:org,maxLength:80}),h("button",{className:"go",type:"submit"},"Сохранить название"));
+    of.onsubmit=async e=>{e.preventDefault();const v=of.elements.org.value.trim();const{error}=await sb.from("settings").upsert({key:"org",value:{name:v}});if(error)return fail(error);org=v;say("Сохранено.")};
+    const nf=h("form",null,Object.keys(names).map((p,i)=>field("Название завода "+(i+1),p,{value:names[p],required:true,maxLength:40})),h("button",{className:"go",type:"submit"},"Сохранить названия"));
+    nf.onsubmit=async e=>{e.preventDefault();const v=Object.fromEntries(new FormData(nf));const{error}=await sb.from("settings").upsert({key:"plants",value:v});if(error)return fail(error);names=v;chrome();say("Сохранено.")};
+    out.push(h("section",null,h("h2",null,"Организация"),of),h("section",null,h("h2",null,"Названия заводов"),nf));
+  }
+  if(canRecipe()){
+    const g=select("Марка","rg",gradeOpts(),"М300"),sel=g.querySelector("select");
+    const rf=h("form",null,g,Object.entries(RECIPE).map(([m,t])=>field(t+", кг/м³",m,{inputMode:"decimal"})),h("button",{className:"go",type:"submit"},"Сохранить рецепт"));
+    const fill=()=>{for(const m in RECIPE)rf.elements[m].value=(recipes[sel.value]||{})[m]||""};sel.onchange=fill;fill();
+    rf.onsubmit=async e=>{e.preventDefault();const r={};for(const m in RECIPE){const n=toNum(rf.elements[m].value||0);if(!(n>=0))return say("В рецепте допустимы только неотрицательные числа.");r[m]=n}
+      const{error}=await sb.from("recipes").upsert({grade:sel.value,data:r,updated_at:new Date().toISOString()});if(error)return fail(error);recipes[sel.value]=r;say("Рецепт "+sel.value+" сохранён.")};
+    out.push(h("section",null,h("h2",null,"Рецепт бетона (на 1 м³)"),h("p",{className:"mute"},"Берите значения из утверждённого рецепта лаборатории. Если рецепт изменится, ранее сохранённые отгрузки не пересчитываются."),rf));
+  }
+  return out;
+}
+function users(){
+  const box=h("div",null,h("p",{className:"mute"},"Загрузка…"));
+  const sec=h("section",null,h("h2",null,"Пользователи"),h("p",{className:"mute"},"Новых пользователей создают в Supabase: Authentication → Users → Add user (логин@"+CFG.domain+"). После первого создания человек появится здесь, и ему нужно назначить роль. Пароль сбрасывается там же."),box);
+  sb.from("profiles").select("*").order("created_at").then(({data,error})=>{
+    if(error)return box.replaceChildren(h("p",{className:"bad"},"Не удалось загрузить список."));
+    box.replaceChildren(table([["Логин"],["Имя (ФИО)"],["Роль"],[""]],data.map(p=>{
+      const nm=h("input",{value:p.full_name||"",maxLength:60}),rl=h("select",null,Object.entries(ROLES).map(([v,t])=>h("option",{value:v},t)));rl.value=p.role;
+      const bt=h("button",{type:"button",onclick:async()=>{bt.disabled=true;const{error}=await sb.from("profiles").update({full_name:nm.value.trim(),role:rl.value}).eq("id",p.id);bt.disabled=false;error?fail(error):say("Сохранено: "+p.login)}},"Сохранить");
+      return[p.login,nm,rl,bt]}),"Пока нет пользователей."))});
+  return[sec];
+}
+
+function tabs(){
+  const t={ship:"Отгрузка бетона",inc:"Приход материалов",stock:"Остатки",rep:"Отчёт",set:"Настройки"};
+  if(isAdmin())t.usr="Пользователи";return t}
+function chrome(){
+  $("plants").replaceChildren(...Object.entries({all:"Все заводы",...names}).map(([id,t])=>h("button",{"aria-pressed":String(plant===id),onclick:()=>{plant=id;built="";chrome();render()}},t)));
+  $("tabs").replaceChildren(...Object.entries(tabs()).map(([id,t])=>h("button",{"aria-pressed":String(tab===id),onclick:()=>{tab=id;confirmId=null;chrome();render()}},t)));
+}
+function render(){
+  if(!me)return;
+  const v=$("view");$("period").hidden=["stock","set","usr"].includes(tab);
+  if(tab==="ship"||tab==="inc"){
+    if(built!==tab){v.replaceChildren(...(canWrite()?[buildForm(tab)]:[]),journal(tab));built=tab}else v.lastChild.replaceWith(journal(tab));
+  }else if(tab==="set"||tab==="usr"){if(built!==tab){v.replaceChildren(...(tab==="set"?settings():users()));built=tab}}
+  else{v.replaceChildren(...(tab==="stock"?stock():report()));built=tab}
+}
+
+// ---------- вход ----------
+function stop(){if(channel){sb.removeChannel(channel);channel=null}clearInterval(poll);poll=null;me=null;ships=[];incs=[];built=""}
+function showLogin(msg){stop();$("app").hidden=true;$("login").hidden=false;$("loginErr").hidden=!msg;$("loginErr").textContent=msg||"";$("loginBtn").disabled=false}
+async function enter(){
+  const{data:{user}}=await sb.auth.getUser();
+  if(!user)return showLogin();
+  const{data:p,error}=await sb.from("profiles").select("*").eq("id",user.id).maybeSingle();
+  if(error||!p){await sb.auth.signOut();return showLogin("Не удалось получить профиль. Обратитесь к администратору.")}
+  if(p.role==="none"){await sb.auth.signOut();return showLogin("Вам ещё не назначена роль. Обратитесь к администратору.")}
+  me={id:user.id,login:p.login,full_name:p.full_name||p.login,role:p.role};
+  $("login").hidden=true;$("app").hidden=false;$("whoami").textContent=me.full_name+" · "+ROLES[me.role];
+  tab="ship";built="";
+  try{await loadSettings()}catch(e){note("Не удалось загрузить настройки.")}
+  chrome();await loadData();
+  channel=sb.channel("bsu").on("postgres_changes",{event:"*",schema:"public"},loadSoon).subscribe();
+  poll=setInterval(()=>{if(!document.hidden)loadData()},60000);
+}
+$("loginForm").onsubmit=async e=>{e.preventDefault();$("loginBtn").disabled=true;$("loginErr").hidden=true;
+  const{error}=await sb.auth.signInWithPassword({email:toEmail($("lg").value),password:$("pw").value});
+  if(error){$("loginBtn").disabled=false;$("loginErr").hidden=false;$("loginErr").textContent=/network|fetch/i.test(error.message)?"Нет связи с сервером.":"Неверный логин или пароль.";return}
+  $("pw").value="";await enter()};
+$("logout").onclick=async()=>{await sb.auth.signOut();showLogin()};
+(async()=>{
+  if(!CFG.url||CFG.url.startsWith("PASTE")||!window.supabase){$("setup").hidden=false;return}
+  sb=supabase.createClient(CFG.url,CFG.key);
+  sb.auth.onAuthStateChange(ev=>{if(ev==="SIGNED_OUT"&&me)showLogin()});
+  const{data:{session}}=await sb.auth.getSession();
+  session?await enter():showLogin();
+})();
+</script>
+</body>
+</html>
